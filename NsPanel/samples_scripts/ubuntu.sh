@@ -1249,8 +1249,24 @@ function main_menu() {
     done
 }
 
-# Call the main menu function
-main_menu
+# Source modular scripts if the scripts directory exists
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -d "$SCRIPT_DIR/scripts" ]; then
+    for f in "$SCRIPT_DIR/scripts"/*.sh; do
+        if [ -r "$f" ]; then
+            source "$f"
+        fi
+    done
+fi
+
+# Call the main menu function or dispatch arguments
+if [ $# -gt 0 ]; then
+    "$@"
+    exit $?
+else
+    main_menu
+fi
+
 
 
 #FAQ:
