@@ -1,13 +1,30 @@
 /** Password generation and the firewall-scope choices shared by the install forms. */
 
-const ALPHANUM = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+const UPPER = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const LOWER = 'abcdefghijklmnopqrstuvwxyz';
+const DIGIT = '0123456789';
+const ALPHANUM = UPPER + LOWER + DIGIT;
+/** The one symbol used: the backend accepts it and it is inert in the SQL
+ *  strings, unit files, env files and URIs the install scripts build. */
+const SYMBOL = '_';
 
-/** Alphanumeric only — the backend rejects characters that are unsafe in the
- *  SQL strings, unit files and env files the install scripts build. */
+/** Letters and digits plus one `_`, with an uppercase letter, a lowercase letter
+ *  and a digit always present: some tools (OpenObserve, SQL Server) refuse a
+ *  password that lacks a character class. */
 export function generatePassword(length = 24): string {
-  const values = new Uint32Array(length);
+  const required = [UPPER, LOWER, DIGIT, SYMBOL];
+  const size = Math.max(length, required.length);
+  const values = new Uint32Array(size + 2 * required.length);
   crypto.getRandomValues(values);
-  return Array.from(values, (value) => ALPHANUM[value % ALPHANUM.length]).join('');
+  const chars = Array.from({ length: size }, (_, i) => ALPHANUM[values[i] % ALPHANUM.length]);
+  // One distinct random position per required class (a partial shuffle).
+  const positions = chars.map((_, i) => i);
+  required.forEach((pool, n) => {
+    const pick = n + (values[size + n] % (size - n));
+    [positions[n], positions[pick]] = [positions[pick], positions[n]];
+    chars[positions[n]] = pool[values[size + required.length + n] % pool.length];
+  });
+  return chars.join('');
 }
 
 /** Fixed subnets an install may open a port to (mirrors core/validators.py). */

@@ -3,7 +3,7 @@ from modules.base import Module
 
 
 def _fpm_service() -> str | None:
-    """Resolve the versioned php-fpm service name (e.g. php8.3-fpm) from the
+    """Resolve the versioned php-fpm service name (e.g. php8.6-fpm) from the
     installed CLI's major.minor, or None when PHP isn't installed."""
     code, out = systemctl.run(["php", "-r", "echo PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION;"])
     out = out.strip()

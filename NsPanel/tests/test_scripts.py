@@ -85,3 +85,40 @@ def test_only_install_ufw_enables_the_firewall():
                 offenders.append((path.name, lineno, line.strip()))
     assert [o[:1] for o in offenders] == [("firewall.sh",)], offenders
     assert "ufw --force enable" in offenders[0][2]
+
+
+def _assigned(script: str, variable: str) -> str:
+    """The value of a top-level `VARIABLE="value"` line in scripts/<script>."""
+    match = re.search(rf'^{variable}="([^"]*)"', _text(SCRIPTS_DIR / script), re.MULTILINE)
+    assert match, f"{script} does not set {variable}"
+    return match.group(1)
+
+
+def test_postgres_module_and_script_agree_on_the_default_major():
+    from modules import postgres
+
+    assert _assigned("postgres.sh", "PG_DEFAULT_VERSION") == postgres.DEFAULT_VERSION
+
+
+def test_coredns_pin_carries_a_checksum_per_architecture():
+    """COREDNS_VERSION and its two SHA-256 values change together."""
+    version = _assigned("coredns.sh", "COREDNS_VERSION")
+    assert re.fullmatch(r"\d+\.\d+\.\d+", version)
+    assert f"v{version} release tarballs" in _text(SCRIPTS_DIR / "coredns.sh")
+    sums = [_assigned("coredns.sh", f"COREDNS_SHA256_{arch}") for arch in ("AMD64", "ARM64")]
+    assert all(re.fullmatch(r"[0-9a-f]{64}", value) for value in sums)
+    assert sums[0] != sums[1]
+
+
+@pytest.mark.parametrize(
+    ("script", "variable", "pattern"),
+    [
+        ("mongodb.sh", "MONGO_DEFAULT_VERSION", r"\d+\.\d+"),
+        ("postgres.sh", "PG_DEFAULT_VERSION", r"\d{2}"),
+        ("php.sh", "PHP_DEFAULT_VERSION", r"\d+\.\d+"),
+        ("elasticsearch.sh", "ELASTIC_DEFAULT_MAJOR", r"\d+"),
+        ("openobserve.sh", "OPENOBSERVE_DEFAULT_VERSION", r"\d+\.\d+\.\d+"),
+    ],
+)
+def test_default_versions_match_what_the_script_validates(script, variable, pattern):
+    assert re.fullmatch(pattern, _assigned(script, variable))

@@ -7,13 +7,26 @@
 set -eo pipefail
 
 
-# Version may be overridden by the panel via the PHP_VERSION env var (e.g. "8.2").
-PHP_VERSION="${PHP_VERSION:-8.3}"
+# Version a first install gets; the PHP_VERSION env var (e.g. "8.5") overrides it.
+PHP_DEFAULT_VERSION="8.6"
 
+# The PHP-FPM version already on this host ("" if none; the newest of several).
+_php_installed_version() {
+    dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'php*-fpm' 2>/dev/null \
+        | sed -n 's/^ii  *php\([0-9][0-9]*\.[0-9][0-9]*\)-fpm$/\1/p' | sort -V | tail -n1 || true
+}
+
+# PHP_VERSION wins. Without it, a host that already has PHP-FPM keeps its
+# version — Re-install and Uninstall must act on what is installed, not on a
+# newer default — and a first install gets PHP_DEFAULT_VERSION.
 # PHP_VERSION ends up in package names, paths and a systemd unit name.
-_php_check_version() {
+_php_resolve_version() {
+    if [ -z "${PHP_VERSION:-}" ]; then
+        PHP_VERSION="$(_php_installed_version)"
+        PHP_VERSION="${PHP_VERSION:-$PHP_DEFAULT_VERSION}"
+    fi
     if [[ ! "$PHP_VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
-        echo "✗  Invalid PHP_VERSION '${PHP_VERSION}' (expected e.g. 8.3)." >&2
+        echo "✗  Invalid PHP_VERSION '${PHP_VERSION}' (expected e.g. 8.6)." >&2
         return 1
     fi
 }
@@ -24,13 +37,13 @@ _php_ppa_enabled() {
 }
 
 install_php() {
+    _php_resolve_version
     echo "════════════════════════════════════════════════════════════"
     echo "  Installing PHP-FPM ${PHP_VERSION}"
     echo "════════════════════════════════════════════════════════════"
 
     export DEBIAN_FRONTEND=noninteractive
 
-    _php_check_version
     # The PPA publishes for current Ubuntu LTS releases only.
     _require_platform "PHP (ondrej/php PPA)" "22.04 24.04 26.04" "amd64 arm64"
 
@@ -99,10 +112,10 @@ install_php() {
 }
 
 uninstall_php() {
+    _php_resolve_version
     echo "════════════════════════════════════════════════════════════"
     echo "  Removing PHP-FPM ${PHP_VERSION}"
     echo "════════════════════════════════════════════════════════════"
-    _php_check_version
     systemctl disable --now "php${PHP_VERSION}-fpm" 2>/dev/null || true
     apt-get purge -y "php${PHP_VERSION}-*" 2>/dev/null || true
     apt-get autoremove -y || true

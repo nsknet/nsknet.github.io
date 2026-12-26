@@ -114,6 +114,6 @@ jobs:
           python-version: "3.12"
       - if: steps.changes.outputs.scripts == 'true'
         run: pip install -e ".[dev]"
-      - name: Install nginx, Redis and UFW for real
+      - name: Install the tools for real (nginx, Redis, PostgreSQL, PHP, MongoDB, Elastic, OpenObserve, UFW)
         if: steps.changes.outputs.scripts == 'true'
         run: sudo -E env "PATH=$PATH" NSPANEL_INTEGRATION=1 python -m pytest tests/integration -v -p no:cacheprovider

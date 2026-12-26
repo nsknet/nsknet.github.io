@@ -4,8 +4,9 @@ import os
 from features import systemctl
 from modules.base import Module
 
-# The major version scripts/postgres.sh installs (POSTGRES_VERSION overrides it).
-DEFAULT_VERSION = "16"
+# The major version scripts/postgres.sh installs first (PG_DEFAULT_VERSION there;
+# POSTGRES_VERSION overrides it, and a host that already has a server keeps its major).
+DEFAULT_VERSION = "19"
 
 
 def _installed_majors() -> list[str]:
@@ -31,7 +32,7 @@ class PostgresModule(Module):
     firewall_ports = [5432]
 
     def is_installed(self) -> bool:
-        # Any major: an install made with POSTGRES_VERSION=17 is still "installed".
+        # Any major: an install made with POSTGRES_VERSION=18 is still "installed".
         return bool(_installed_majors()) or systemctl.which("psql") is not None
 
     def get_status(self) -> dict:

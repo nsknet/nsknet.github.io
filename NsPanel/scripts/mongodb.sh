@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# mongodb.sh — MongoDB 8.3 Community Edition (Ubuntu 24.04 / 22.04, Linux Mint 21+/22+)
+# mongodb.sh — MongoDB 9.0 Community Edition (Ubuntu 26.04 / 24.04 / 22.04, Linux Mint 21+/22+)
 # Reference: https://www.mongodb.com/docs/manual/administration/install-community/
 #
 # Notes:
-#   - MongoDB 8.3 is a minor release in the 8.0 cycle. It still uses the 8.0
-#     release signing key (server-8.0.asc) but its repo path is `8.3`.
-#     Override the branch with MONGODB_VERSION (e.g. 8.0).
-#   - Currently only noble (24.04) and jammy (22.04) have 8.3 packages.
-#     focal (20.04) gets no 8.3 — fall back to 8.0 there.
+#   - The repo path is the release branch (`9.0`); override it with
+#     MONGODB_VERSION (e.g. 8.3). A host that already runs MongoDB keeps its
+#     branch unless MONGODB_VERSION says otherwise.
+#   - Signing keys: 9.x uses server-9.asc; every 8.x branch (8.0 … 8.3) uses
+#     server-8.0.asc; older branches have a key per branch.
+#   - 9.0 is published for resolute (26.04), noble (24.04) and jammy (22.04).
+#     focal (20.04) gets no 9.0 — fall back to 8.0 there.
 #   - Packages exist for amd64 and arm64 (arm64 needs an ARMv8.2-A CPU).
 #   - Access control is ON: mongod listens on 0.0.0.0, so the install creates an
 #     admin user (root role) from DB_PASSWORD through the localhost exception.
@@ -19,7 +21,8 @@ set -eo pipefail
 
 
 MONGO_PORT=27017
-MONGO_VERSION="${MONGODB_VERSION:-8.3}"   # repo branch; auto-falls back to 8.0 on focal
+MONGO_DEFAULT_VERSION="9.0"   # repo branch of a first install; falls back to 8.0 on focal
+MONGO_VERSION=""              # set by _mongo_resolve_version
 MONGO_CONF="/etc/mongod.conf"
 MONGO_CRED_DIR="/etc/mongodb"
 MONGO_CRED_FILE="${MONGO_CRED_DIR}/credentials.yml"
@@ -55,6 +58,27 @@ _detect_ubuntu_codename() {
     esac
 
     echo "$codename"
+}
+
+# The release branch of the server already on this host, e.g. "8.3" ("" if none).
+_mongo_installed_branch() {
+    dpkg-query -W -f='${db:Status-Abbrev} ${Version}\n' mongodb-org-server 2>/dev/null \
+        | sed -n 's/^ii  *\([0-9][0-9]*\.[0-9][0-9]*\)\..*$/\1/p' | head -n1 || true
+}
+
+# MONGODB_VERSION wins. Without it, a host that already runs MongoDB keeps its
+# branch — a Re-install must not turn into a major upgrade of a server that
+# holds data — and a first install gets MONGO_DEFAULT_VERSION.
+_mongo_resolve_version() {
+    MONGO_VERSION="${MONGODB_VERSION:-}"
+    if [ -z "$MONGO_VERSION" ]; then
+        MONGO_VERSION="$(_mongo_installed_branch)"
+        MONGO_VERSION="${MONGO_VERSION:-$MONGO_DEFAULT_VERSION}"
+    fi
+    if [[ ! "$MONGO_VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
+        echo "❌  MONGODB_VERSION must look like 9.0 or 8.3 (got '${MONGO_VERSION}')."
+        return 1
+    fi
 }
 
 # Percent-encode a value for a mongodb:// URI (panel passwords may contain
@@ -198,21 +222,17 @@ JS
 
 # ── MongoDB ───────────────────────────────────────────────────────────────────
 install_mongodb() {
+    _mongo_resolve_version
     echo "════════════════════════════════════════════════════════════"
     echo "  Installing MongoDB ${MONGO_VERSION} Community Edition"
     echo "════════════════════════════════════════════════════════════"
 
-    if [[ ! "$MONGO_VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
-        echo "❌  MONGODB_VERSION must look like 8.0 or 8.3 (got '${MONGO_VERSION}')."
-        return 1
-    fi
-
-    # ── Platform: Ubuntu 20.04/22.04/24.04 (or a Mint based on them), amd64/arm64.
+    # ── Platform: Ubuntu 20.04–26.04 (or a Mint based on them), amd64/arm64.
     # Mint is not "ubuntu" to _require_platform; the codename check below covers it.
     local arch
     arch="$(_os_arch)"
     if [ "$(_os_id)" = "ubuntu" ]; then
-        _require_platform "MongoDB" "20.04 22.04 24.04" "amd64 arm64"
+        _require_platform "MongoDB" "20.04 22.04 24.04 26.04" "amd64 arm64"
     elif [ "$arch" != "amd64" ] && [ "$arch" != "arm64" ]; then
         echo "❌  MongoDB: ${arch} is not supported (supported: amd64 arm64)."
         return 1
@@ -224,17 +244,22 @@ install_mongodb() {
     echo "▶  Detected Ubuntu base codename: ${codename:-<unknown>}"
 
     # Pick the right MongoDB branch for this Ubuntu release.
-    # 8.3 is only published for noble + jammy; focal still needs 8.0.
+    # 9.0 is published for resolute, noble and jammy; focal still needs 8.0.
     local branch="${MONGO_VERSION}"
     case "$codename" in
-        noble|jammy) ;;
+        resolute|noble|jammy) ;;
         focal)
-            echo "⚠  MongoDB ${MONGO_VERSION} is not published for focal (20.04). Falling back to 8.0."
-            branch="8.0"
+            case "$branch" in
+                [1-7].* | 8.0) ;;
+                *)
+                    echo "⚠  MongoDB ${MONGO_VERSION} is not published for focal (20.04). Falling back to 8.0."
+                    branch="8.0"
+                    ;;
+            esac
             ;;
         *)
             echo "❌  Unsupported Ubuntu base '${codename:-unknown}': MongoDB publishes packages"
-            echo "    for jammy (22.04) and noble (24.04) only (focal gets 8.0)."
+            echo "    for jammy (22.04), noble (24.04) and resolute (26.04) only (focal gets 8.0)."
             return 1
             ;;
     esac
@@ -243,17 +268,21 @@ install_mongodb() {
     apt-get update -q
     apt-get install -y gnupg curl
 
-    # Import the MongoDB GPG signing key. MongoDB 8.x minors (including 8.3) use
-    # the 8.0 release signing key; older branches have their own.
+    # Import the MongoDB GPG signing key: one per major from 9 on (server-9.asc),
+    # server-8.0.asc for every 8.x branch, one per branch before that.
     local key_ver="$branch"
-    case "$branch" in 8.*) key_ver="8.0" ;; esac
+    case "$branch" in
+        [1-7].*) ;;
+        8.*) key_ver="8.0" ;;
+        *) key_ver="${branch%%.*}" ;;
+    esac
     local keyring="/usr/share/keyrings/mongodb-server-${key_ver}.gpg"
     echo "▶  Importing MongoDB ${key_ver} GPG key..."
     curl -fsSL --max-time 60 --retry 3 "https://pgp.mongodb.com/server-${key_ver}.asc" \
         | gpg --batch --yes --dearmor -o "$keyring"
 
     # Remove any stale MongoDB list files from previous branches so apt doesn't
-    # see duplicate sources (e.g. 8.0 → 8.3 upgrade).
+    # see duplicate sources (e.g. after MONGODB_VERSION moved the host to a new branch).
     rm -f /etc/apt/sources.list.d/mongodb-org-*.list
 
     echo "▶  Adding MongoDB ${branch} APT repository for ${codename} (${arch})..."

@@ -106,6 +106,28 @@ sudo ln -sfn /opt/nspanel/releases/<sha>/NsPanel /opt/nspanel/current
 sudo systemctl restart nspanel
 ```
 
+## Tool versions
+
+A first install from the Tools screen gets these versions:
+
+| Tool | Version | Override (environment of the panel process) |
+| --- | --- | --- |
+| MongoDB | 9.0 | `MONGODB_VERSION` (e.g. `8.3`) |
+| PostgreSQL | 19 | `POSTGRES_VERSION` (e.g. `18`) |
+| PHP-FPM | 8.6 | `PHP_VERSION` (e.g. `8.5`) |
+| Elasticsearch, Kibana | 9.x | `ELASTIC_MAJOR` (e.g. `8`) |
+| OpenObserve | 1.3.0 | `OPENOBSERVE_VERSION` |
+| CoreDNS | 1.15.0 | none (pinned with its checksums in `scripts/coredns.sh`) |
+| .NET SDK | 10.0 | `DOTNET_VERSIONS` (space-separated) |
+
+The other tools take the newest package their repository offers.
+
+A host that already has one of the first five keeps the version it runs:
+**Re-install** and **Uninstall** act on the installed version, not on a newer
+default, so a panel update never upgrades a database in place. To move a host to
+another version, set the override and re-install; migrating the data is up to
+you. Re-installing CoreDNS replaces its binary with the pinned release.
+
 ## Where to look
 
 | What | Where |
@@ -161,5 +183,6 @@ TLS files and its settings. The admin password and the tunnel tokens stay.
 - Jobs and sessions live in memory: a restart ends every session, stops running
   jobs and drops job output. Finished jobs keep a line in the history.
 - The vendor install commands are tested in CI on fresh GitHub runners (nginx,
-  Redis, UFW on 22.04 and 24.04). The other tools have only static checks and should
+  Redis, PostgreSQL, PHP-FPM, MongoDB, Elasticsearch, Kibana, OpenObserve and UFW
+  on 22.04 and 24.04, amd64). The other tools have only static checks and should
   be tried on a non-production host first.

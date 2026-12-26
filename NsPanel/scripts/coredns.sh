@@ -12,11 +12,11 @@
 set -eo pipefail
 
 
-COREDNS_VERSION="1.14.4"
-# SHA-256 of the v1.14.4 release tarballs (from the release's .sha256 files).
+COREDNS_VERSION="1.15.0"
+# SHA-256 of the v1.15.0 release tarballs (from the release's .sha256 files).
 # Update together with COREDNS_VERSION.
-COREDNS_SHA256_AMD64="5b0e6a6a8b97bdcaec65baa70e83ca88ce03ab852355c656e3f7953405cfe36e"
-COREDNS_SHA256_ARM64="b3491ed0fbe530a549640a4073d90037ffafa483f007936e1943c1ae0def7325"
+COREDNS_SHA256_AMD64="2495c5b8f3fab6d0a336c397f1227b75406d86e6ec7125744a29df9e936ab8cd"
+COREDNS_SHA256_ARM64="73a5bf107c9791d57741ccd59ad138ab00bcd5bb3f62e2e28c999f5c047334a4"
 COREDNS_BIN="/usr/local/bin/coredns"
 COREDNS_DIR="/etc/coredns"
 COREDNS_CONF="${COREDNS_DIR}/Corefile"

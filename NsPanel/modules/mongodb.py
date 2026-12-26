@@ -8,7 +8,7 @@ class MongoDBModule(Module):
     name = "mongodb"
     display_name = "MongoDB"
     description = (
-        "MongoDB 8.x community edition document database. Authorization enabled; "
+        "MongoDB 9.0 community edition document database. Authorization enabled; "
         f"admin credentials saved to {_CRED_FILE}."
     )
     bash_function = "install_mongodb"

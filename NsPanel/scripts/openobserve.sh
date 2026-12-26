@@ -16,6 +16,41 @@ OPENOBSERVE_DIR="/opt/openobserve"
 OPENOBSERVE_DATA="/var/lib/openobserve"
 OPENOBSERVE_SERVICE="/var/www/services/openobserve.service"
 OPENOBSERVE_CRED_FILE="${OPENOBSERVE_DIR}/credentials.yml"
+# Release a first install gets; OPENOBSERVE_VERSION overrides it
+# (see https://openobserve.ai/downloads/).
+OPENOBSERVE_DEFAULT_VERSION="1.3.0"
+
+# The release a previous install recorded, while its binary is still in place
+# ("" if none).
+_openobserve_installed_version() {
+    if [ -x "${OPENOBSERVE_DIR}/openobserve" ] && [ -f "$OPENOBSERVE_CRED_FILE" ]; then
+        sed -n 's/^version: "\(.*\)"$/\1/p' "$OPENOBSERVE_CRED_FILE" | head -n1
+    fi
+}
+
+# The root password rule OpenObserve enforces from 1.0 on.
+_openobserve_password_ok() {
+    local pw="$1"
+    [ "${#pw}" -ge 8 ] && [ "${#pw}" -le 128 ] \
+        && [[ "$pw" =~ [[:lower:]] ]] && [[ "$pw" =~ [[:upper:]] ]] \
+        && [[ "$pw" =~ [[:digit:]] ]] && [[ "$pw" =~ [^[:alnum:]] ]]
+}
+
+# Wait until the HTTP port answers. A failed start (a rejected root password, a
+# data directory from a newer release) shows only after `systemctl restart` returned.
+_openobserve_wait_ready() {
+    local i code
+    for ((i = 0; i < 45; i++)); do
+        code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:5080/healthz || true)"
+        if [ "$code" = "200" ]; then
+            return 0
+        fi
+        sleep 2
+    done
+    echo "❌  OpenObserve did not answer on 127.0.0.1:5080 in time. Recent log:"
+    journalctl -u openobserve --no-pager -n 30 || true
+    return 1
+}
 
 install_openobserve() {
     echo "════════════════════════════════════════════════════════════"
@@ -25,11 +60,50 @@ install_openobserve() {
     # Static release binaries: amd64 (musl) and arm64.
     _require_platform "OpenObserve" "22.04 24.04" "amd64 arm64"
 
-    # Pin a release; override with OPENOBSERVE_VERSION (see https://openobserve.ai/downloads/).
-    local version="${OPENOBSERVE_VERSION:-0.80.3}"
+    # OPENOBSERVE_VERSION wins. Without it, a host that already runs OpenObserve
+    # keeps its release — a Re-install must not jump releases under existing
+    # data — and a first install gets OPENOBSERVE_DEFAULT_VERSION.
+    local version="${OPENOBSERVE_VERSION:-}"
+    if [ -z "$version" ]; then
+        version="$(_openobserve_installed_version)"
+        version="${version:-$OPENOBSERVE_DEFAULT_VERSION}"
+    fi
     version="${version#v}"
     if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.]+)?$ ]]; then
-        echo "❌  OPENOBSERVE_VERSION must look like 0.80.3 (got '${version}')."
+        echo "❌  OPENOBSERVE_VERSION must look like 1.3.0 (got '${version}')."
+        return 1
+    fi
+
+    # ── Credentials: use the password supplied by the panel, else generate ──
+    # (gen_password is hex only; the suffix adds the classes OpenObserve 1.x needs.)
+    local admin_email="admin@localhost.local"
+    local admin_pass
+    admin_pass="${DB_PASSWORD:-$(gen_password)_Oo1}"
+
+    # OpenObserve reads ZO_ROOT_USER_* only to create the root user on first
+    # start. With existing data the stored password stays in force, so keep the
+    # saved one rather than write a password into the files that does not work.
+    if [ -n "$(ls -A "$OPENOBSERVE_DATA" 2>/dev/null)" ]; then
+        local saved=""
+        if [ -f "$OPENOBSERVE_CRED_FILE" ]; then
+            saved="$(sed -n 's/^admin_password: "\(.*\)"$/\1/p' "$OPENOBSERVE_CRED_FILE")"
+        fi
+        if [ -n "$saved" ]; then
+            if [ "$saved" != "$admin_pass" ]; then
+                log_warn "Existing data in ${OPENOBSERVE_DATA}: the root password is unchanged (change it in the OpenObserve UI)."
+            fi
+            admin_pass="$saved"
+        else
+            log_warn "Existing data in ${OPENOBSERVE_DATA}: the new password only applies if no root user exists yet."
+        fi
+    fi
+
+    # Checked before anything is downloaded: from 1.0 on the service refuses to
+    # start with a password it finds too weak, seconds after systemd reports
+    # the unit as started.
+    if [ "${version%%.*}" -ge 1 ] && ! _openobserve_password_ok "$admin_pass"; then
+        echo "❌  OpenObserve ${version} needs a root password of 8–128 characters with a lowercase"
+        echo "    letter, an uppercase letter, a digit and a symbol (for example _ or -)."
         return 1
     fi
 
@@ -96,29 +170,6 @@ install_openobserve() {
     chown openobserve:openobserve "$OPENOBSERVE_DIR"
     chown -R openobserve:openobserve "$OPENOBSERVE_DATA"
 
-    # ── Credentials: use the password supplied by the panel, else generate ──
-    local admin_email="admin@localhost.local"
-    local admin_pass
-    admin_pass="${DB_PASSWORD:-$(gen_password)}"
-
-    # OpenObserve reads ZO_ROOT_USER_* only to create the root user on first
-    # start. With existing data the stored password stays in force, so keep the
-    # saved one rather than write a password into the files that does not work.
-    if [ -n "$(ls -A "$OPENOBSERVE_DATA" 2>/dev/null)" ]; then
-        local saved=""
-        if [ -f "$OPENOBSERVE_CRED_FILE" ]; then
-            saved="$(sed -n 's/^admin_password: "\(.*\)"$/\1/p' "$OPENOBSERVE_CRED_FILE")"
-        fi
-        if [ -n "$saved" ]; then
-            if [ "$saved" != "$admin_pass" ]; then
-                log_warn "Existing data in ${OPENOBSERVE_DATA}: the root password is unchanged (change it in the OpenObserve UI)."
-            fi
-            admin_pass="$saved"
-        else
-            log_warn "Existing data in ${OPENOBSERVE_DATA}: the new password only applies if no root user exists yet."
-        fi
-    fi
-
     # ── Root credentials ─────────────────────────────────────────
     # Kept in a root-only EnvironmentFile: Environment= lines in the unit are
     # world-readable (and visible via `systemctl show`).
@@ -169,9 +220,9 @@ UNIT
     # restart, not start: a re-install must pick up the new binary and env file.
     systemctl restart openobserve
 
-    # Wait a moment for startup
-    sleep 3
-    systemctl status openobserve --no-pager
+    echo "▶  Waiting for OpenObserve to answer..."
+    _openobserve_wait_ready
+    systemctl status openobserve --no-pager || true
 
     # ── Save credentials ──────────────────────────────────────────
     echo "▶  Saving credentials to ${OPENOBSERVE_CRED_FILE}..."

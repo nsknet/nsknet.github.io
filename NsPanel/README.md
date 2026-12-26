@@ -86,9 +86,10 @@ keeps the admin password and Cloudflare tunnel tokens in `/etc/nspanel`.
 
 ## Supported tools
 
-Auto-discovered from `modules/` — Cloudflared, CoreDNS, .NET SDK (6–10),
+Auto-discovered from `modules/` — Cloudflared, CoreDNS, .NET SDK (10),
 Elasticsearch, Fail2ban, Kibana, MariaDB, MongoDB, SQL Server, NGINX,
-OpenObserve, PHP-FPM, PostgreSQL, RabbitMQ, Redis, Samba.
+OpenObserve, PHP-FPM, PostgreSQL, RabbitMQ, Redis, Samba. The versions a first
+install gets are listed in [docs/OPERATIONS.md](docs/OPERATIONS.md#tool-versions).
 
 Icons from [dashboardicons.com](https://dashboardicons.com/icons).
 

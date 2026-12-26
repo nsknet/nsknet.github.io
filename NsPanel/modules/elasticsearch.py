@@ -8,7 +8,7 @@ class ElasticsearchModule(Module):
     name = "elasticsearch"
     display_name = "Elasticsearch"
     description = (
-        "Elasticsearch 8.x distributed search and analytics engine. Listens on port 9200; "
+        "Elasticsearch 9.x distributed search and analytics engine. Listens on port 9200; "
         f"login 'elastic', password saved to {_CRED_FILE}."
     )
     bash_function = "install_elasticsearch"

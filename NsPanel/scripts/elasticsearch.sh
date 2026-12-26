@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# elasticsearch.sh — Elasticsearch 8.x and Kibana (Ubuntu 22.04 / 24.04, amd64 / arm64)
+# elasticsearch.sh — Elasticsearch 9.x and Kibana (Ubuntu 22.04 / 24.04, amd64 / arm64)
 # Reference: https://www.elastic.co/guide/en/elasticsearch/reference/current/deb.html
 #
 # Security: authentication is ON (built-in `elastic` superuser, password from
@@ -16,12 +16,33 @@ set -eo pipefail
 
 ES_PORT=9200
 KIBANA_PORT=5601
-# Elastic APT major version; override with ELASTIC_MAJOR (e.g. 9).
-ELASTIC_MAJOR="${ELASTIC_MAJOR:-8}"
+# Elastic APT major a first install gets; ELASTIC_MAJOR (e.g. 8) overrides it.
+ELASTIC_DEFAULT_MAJOR="9"
 ES_HOME="/usr/share/elasticsearch"
 ES_CONF_DIR="/etc/elasticsearch"
 ES_CRED_FILE="${ES_CONF_DIR}/credentials.yml"
 ES_URL="http://127.0.0.1:${ES_PORT}"
+
+# The major of the Elasticsearch (else Kibana) package on this host ("" if none).
+_elastic_installed_major() {
+    dpkg-query -W -f='${db:Status-Abbrev} ${Version}\n' elasticsearch kibana 2>/dev/null \
+        | sed -n 's/^ii  *\([0-9][0-9]*\)\..*$/\1/p' | head -n1 || true
+}
+
+# ELASTIC_MAJOR wins. Without it, a host that already has Elasticsearch or
+# Kibana keeps its major — Kibana must match the node it talks to, and a
+# Re-install must not upgrade a node that holds data — and a first install gets
+# ELASTIC_DEFAULT_MAJOR.
+_elastic_resolve_major() {
+    if [ -z "${ELASTIC_MAJOR:-}" ]; then
+        ELASTIC_MAJOR="$(_elastic_installed_major)"
+        ELASTIC_MAJOR="${ELASTIC_MAJOR:-$ELASTIC_DEFAULT_MAJOR}"
+    fi
+    if [[ ! "$ELASTIC_MAJOR" =~ ^[0-9]+$ ]]; then
+        echo "❌  ELASTIC_MAJOR must be a major version such as 9 (got '${ELASTIC_MAJOR}')."
+        return 1
+    fi
+}
 
 # ── Shared: add Elastic APT repository ────────────────────────────────────────
 _elastic_add_repo() {
@@ -30,6 +51,9 @@ _elastic_add_repo() {
     if [ -f "$list" ] && [ -s "$keyring" ]; then
         return 0  # already added
     fi
+    # One major at a time: a list left by another major (after an uninstall, or
+    # when ELASTIC_MAJOR moved the host) would let apt mix the two.
+    rm -f /etc/apt/sources.list.d/elastic-*.x.list
 
     echo "▶  Adding Elastic ${ELASTIC_MAJOR}.x APT repository..."
     apt-get update -q
@@ -48,10 +72,6 @@ https://artifacts.elastic.co/packages/${ELASTIC_MAJOR}.x/apt stable main" > "$li
 # Elastic publishes the same repository for every Ubuntu release; these are the
 # LTS releases and CPUs it supports.
 _elastic_require_platform() {
-    if [[ ! "$ELASTIC_MAJOR" =~ ^[0-9]+$ ]]; then
-        echo "❌  ELASTIC_MAJOR must be a major version such as 8 (got '${ELASTIC_MAJOR}')."
-        return 1
-    fi
     _require_platform "$1" "22.04 24.04" "amd64 arm64"
 }
 
@@ -160,6 +180,7 @@ _es_keystore_has() {
 
 # ── Elasticsearch ──────────────────────────────────────────────────────────────
 install_elasticsearch() {
+    _elastic_resolve_major
     echo "════════════════════════════════════════════════════════════"
     echo "  Installing Elasticsearch ${ELASTIC_MAJOR}.x"
     echo "════════════════════════════════════════════════════════════"
@@ -188,8 +209,6 @@ node.name: node-1
 network.host: 0.0.0.0
 http.port: ${ES_PORT}
 discovery.type: single-node
-
-indices.query.bool.max_clause_count: 32768
 
 # Authentication on (user elastic, see ${ES_CRED_FILE}).
 # TLS off: single node, LAN only. Enable xpack.security.http.ssl (or use a TLS
@@ -300,6 +319,7 @@ set_elasticsearch_password() {
 
 # ── Kibana ─────────────────────────────────────────────────────────────────────
 install_kibana() {
+    _elastic_resolve_major
     echo "════════════════════════════════════════════════════════════"
     echo "  Installing Kibana ${ELASTIC_MAJOR}.x"
     echo "════════════════════════════════════════════════════════════"

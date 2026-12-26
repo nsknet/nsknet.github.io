@@ -1,15 +1,47 @@
 #!/usr/bin/env bash
-# postgres.sh — PostgreSQL (default 16) via PGDG (Ubuntu 22.04 / 24.04)
+# postgres.sh — PostgreSQL (default 19) via PGDG (Ubuntu 22.04 / 24.04)
 
 # Fail fast: abort on the first error and on failures anywhere in a pipeline.
 # (-u is intentionally omitted: some functions reference optional env vars such
 #  as ALLOWED_SUBNETS that may legitimately be unset.)
 set -eo pipefail
 
-# Major version from PGDG; override with POSTGRES_VERSION (e.g. 17). The panel's
-# module detects the default package name, so keep 16 unless you also update it.
-PG_VERSION="${POSTGRES_VERSION:-16}"
+# Major version a first install gets from PGDG. Keep DEFAULT_VERSION in
+# modules/postgres.py in step (tests/test_scripts.py checks it).
+PG_DEFAULT_VERSION="19"
+PG_VERSION=""   # set by _pg_resolve_version
 PG_CRED_FILE="/etc/postgresql/credentials.yml"
+
+# The server major already on this host ("" if none): the one the credentials
+# file records when that package is still installed, else the newest installed.
+_pg_installed_major() {
+    local installed recorded=""
+    installed="$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'postgresql-[0-9]*' 2>/dev/null \
+        | sed -n 's/^ii  *postgresql-\([0-9][0-9]\)$/\1/p' | sort -n || true)"
+    if [ -f "$PG_CRED_FILE" ]; then
+        recorded="$(sed -n 's/^version: "\([0-9][0-9]\)"$/\1/p' "$PG_CRED_FILE" | head -n1)"
+    fi
+    if [ -n "$recorded" ] && printf '%s\n' "$installed" | grep -Fxq -- "$recorded"; then
+        echo "$recorded"
+    else
+        printf '%s\n' "$installed" | tail -n1
+    fi
+}
+
+# POSTGRES_VERSION (e.g. 18) wins. Without it, a host that already has a server
+# keeps its major — Re-install and Uninstall must act on what is installed, not
+# on a newer default — and a first install gets PG_DEFAULT_VERSION.
+_pg_resolve_version() {
+    PG_VERSION="${POSTGRES_VERSION:-}"
+    if [ -z "$PG_VERSION" ]; then
+        PG_VERSION="$(_pg_installed_major)"
+        PG_VERSION="${PG_VERSION:-$PG_DEFAULT_VERSION}"
+    fi
+    if [[ ! "$PG_VERSION" =~ ^[0-9]{2}$ ]]; then
+        echo "❌  POSTGRES_VERSION must be a major version such as 18 or 19 (got '${PG_VERSION}')."
+        return 1
+    fi
+}
 
 # ALTER USER over stdin, never argv: argv shows up in `ps` and in the job log.
 # Validators keep quotes out of panel passwords; gen_password is hex.
@@ -31,14 +63,11 @@ _pg_set_password() {
 }
 
 install_postgres() {
+    _pg_resolve_version
     echo "════════════════════════════════════════════════════════════"
     echo "  Installing PostgreSQL ${PG_VERSION}"
     echo "════════════════════════════════════════════════════════════"
 
-    if [[ ! "$PG_VERSION" =~ ^[0-9]{2}$ ]]; then
-        echo "❌  POSTGRES_VERSION must be a major version such as 16 or 17 (got '${PG_VERSION}')."
-        return 1
-    fi
     # PGDG publishes every supported Ubuntu LTS for these architectures.
     _require_platform "PostgreSQL" "22.04 24.04" "amd64 arm64 ppc64el"
 
@@ -137,14 +166,21 @@ PGCONF
     [ -e "${conf_dir}/pg_hba.conf.bak" ] || cp "${conf_dir}/pg_hba.conf" "${conf_dir}/pg_hba.conf.bak"
     # The first line keeps OS-user `postgres` on peer auth: the panel's own psql
     # calls (re-install, set_postgres_password) run that way, without a password.
+    # md5 is deprecated from PostgreSQL 18 on, where passwords are SCRAM anyway
+    # (the server default since 14). Older majors keep md5, which also accepts
+    # SCRAM passwords, so a re-install there locks out no existing role.
+    local auth="scram-sha-256"
+    if [ "$PG_VERSION" -lt 18 ]; then
+        auth="md5"
+    fi
     cat > "${conf_dir}/pg_hba.conf" <<HBACONF
 # TYPE  DATABASE  USER      ADDRESS        METHOD
 local   all       postgres                 peer
-local   all       all                      md5
-host    all       all   127.0.0.1/32   md5
-host    all       all   ::1/128        md5
+local   all       all                      ${auth}
+host    all       all   127.0.0.1/32   ${auth}
+host    all       all   ::1/128        ${auth}
 # Allow remote (restrict via firewall)
-host    all       all   0.0.0.0/0      md5
+host    all       all   0.0.0.0/0      ${auth}
 HBACONF
 
     systemctl restart postgresql
@@ -191,6 +227,7 @@ CRED
 }
 
 uninstall_postgres() {
+    _pg_resolve_version
     echo "════════════════════════════════════════════════════════════"
     echo "  Removing PostgreSQL ${PG_VERSION}"
     echo "════════════════════════════════════════════════════════════"
@@ -200,7 +237,7 @@ uninstall_postgres() {
     rm -rf "/var/lib/postgresql/${PG_VERSION}" /etc/postgresql
     rm -f /etc/apt/sources.list.d/pgdg.list "$PG_CRED_FILE"
     _unregister_panel_service postgresql
-    echo "✔  PostgreSQL removed (data in /var/lib/postgresql deleted)."
+    echo "✔  PostgreSQL ${PG_VERSION} removed (data in /var/lib/postgresql/${PG_VERSION} deleted)."
 }
 
 # Change the postgres superuser password. New password comes from DB_PASSWORD.
